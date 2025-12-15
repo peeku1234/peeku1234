@@ -1,551 +1,320 @@
-I'll provide comprehensive JUnit test cases for each method in the AuthorizationEchequeService class. Here are the test cases with full coverage:
-
-1. Test Class Setup and Main Method Tests
-
-```java
 package com.sbi.yb.services.service.impl;
 
-import com.sbi.microservice.framework.exception.BusinessException;
-import com.sbi.microservice.framework.model.CorporateProfile;
-import com.sbi.microservice.framework.services.CorporateService;
-import com.sbi.yb.services.cache.ReferenceDataCache;
-import com.sbi.yb.services.constants.MergerConstants;
-import com.sbi.yb.services.constants.UtilsConstant;
-import com.sbi.yb.services.model.CorpTransaction;
-import com.sbi.yb.services.model.CorporateTransactionLeg;
-import com.sbi.yb.services.repository.AuthorizeOrRejectSelectionListDAO;
-import com.sbi.yb.services.repository.DealerPaymentDAO;
-import com.sbi.yb.services.repository.ValidationFilterDAO;
-import com.sbi.yb.services.service.ManageTransactionServiceDetails;
-import com.sbi.yb.services.utils.CorpTransactionUtil;
-import com.sbi.yb.services.utils.ImpsTransactionUtil;
-import com.sbi.yb.services.utils.TransactionRequestMapper;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
-import org.mockito.Mock;
-import org.mockito.junit.jupiter.MockitoExtension;
+/**
+ * @version 1.0
+ * @author V1017746(Ramprasath)
+ */
 
-import java.time.LocalDateTime;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sbi.microservice.framework.exception.BusinessException;
+import com.sbi.microservice.framework.exception.ValidationException;
+import com.sbi.microservice.framework.model.SBIApplicationResponse;
+
+import com.sbi.yb.services.constants.ErrorConstants;
+import com.sbi.yb.services.constants.UtilsConstant;
+import com.sbi.yb.services.model.*;
+import com.sbi.yb.services.repository.FileApprovalEchequeListDAO;
+import com.sbi.yb.services.repository.ValidationFilterDAO;
+import com.sbi.yb.services.service.FileUploadStatusEchequeListService;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import java.math.BigDecimal;
 import java.util.*;
 
-import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.ArgumentMatchers.*;
-import static org.mockito.Mockito.*;
 
-@ExtendWith(MockitoExtension.class)
-class AuthorizationEchequeServiceTest {
+/**
+ * Get the list of echeques and file information.
+ * requestType possible values are fileApproval,uploadStatus,validationFailure
+ * getEchequeList method - Get the echeque list based on the fileRefNo and requestType
+ * getEchequeCount method - Get the total number of echeque count
+ *
+ * @return list of echeques with file information,status
+ */
 
-    @Mock
-    private CorporateService corporateService;
 
-    @Mock
-    private AuthorizeOrRejectSelectionListDAO authorizeOrRejectSelectionListDAO;
+@Service
+public class FileUploadStatusEchequeListServiceImpl implements FileUploadStatusEchequeListService {
 
-    @Mock
-    private DealerPaymentDAO dealerPaymentDAOImpl;
+  private static final Logger logger = LoggerFactory.getLogger(FileUploadStatusEchequeListServiceImpl.class);
 
-    @Mock
-    private ValidationFilterDAO validationFilterDAOImpl;
+  private final FileApprovalEchequeListDAO fileApprovalEchequeListDaoImpl;
 
-    @Mock
-    private CutoffTimeService cutoffTimeService;
+  private final ValidationFilterDAO validationFilterDAOImpl;
 
-    @Mock
-    private ReferenceDataCache referenceDataCache;
+  @Autowired
+  public FileUploadStatusEchequeListServiceImpl(FileApprovalEchequeListDAO fileApprovalEchequeListDaoImpl, ValidationFilterDAO validationFilterDAOImpl) {
+    this.fileApprovalEchequeListDaoImpl = fileApprovalEchequeListDaoImpl;
+    this.validationFilterDAOImpl = validationFilterDAOImpl;
+  }
 
-    @Mock
-    private ManageTransactionServiceDetails manageTransactionDetails;
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  /**
+   * @param fileApprovalRequestModel - It contains the information about userName,corporateId,fileRefNo
+   */
+  public SBIApplicationResponse getUploadFileDetailsEchequeList(FileApprovalRequestModel fileApprovalRequestModel, String userRole) throws JsonProcessingException {
+    logger.info("Inside the FileUploadStatusEchequeListService execute " + UtilsConstant.METHODBEGIN);
+    SBIApplicationResponse applicationResponse = new SBIApplicationResponse();
+    FileUploadStatusModel fileUploadStatusModel = null;
+    String fileApprovalStatus = "";
+    Map<String, Integer> statusMap;
+    Map<String, Integer> corporateStatusMap;
+    ObjectMapper mapper = new ObjectMapper();
+    String fileRefNo = Optional.ofNullable(fileApprovalRequestModel.getFileRefNo()).filter(fileRef -> !fileRef.isEmpty()).
+            orElseThrow(() -> new ValidationException(ErrorConstants.FILE_REFERENCE_NUMBER_IS_MANDATORY, ErrorConstants.FILE_REFERENCE_NUMBER_IS_MANDATORY));
+    String fileReferenceNo = Optional.ofNullable(validationFilterDAOImpl.findFileReferenceNo(fileRefNo)).filter(refNo -> !refNo.isEmpty()).orElseThrow(() -> new ValidationException(ErrorConstants.INVALID_FILE_REFERENCE_NUMBER, ErrorConstants.INVALID_FILE_REFERENCE_NUMBER));
+    if (fileApprovalRequestModel.getCorporateAlias().equalsIgnoreCase("SARAL")) {
+      fileUploadStatusModel = Optional.ofNullable(fileApprovalEchequeListDaoImpl.getFileUploadStatusDetails(fileApprovalRequestModel.getUserName(), fileApprovalRequestModel.getCorporateAlias(), fileReferenceNo)).orElseThrow(() -> new BusinessException(ErrorConstants.NO_RECORDS_FOUND, ErrorConstants.NO_RECORDS_FOUND));
+      statusMap = getStatusCountList(fileUploadStatusModel, fileApprovalRequestModel.getUserName());
+      fileApprovalStatus = Optional.ofNullable(fileApprovalEchequeListDaoImpl.getFileApprovalStatus(fileApprovalRequestModel.getUserName(), fileApprovalRequestModel.getCorporateAlias(), fileReferenceNo)).orElseThrow(() -> new BusinessException(ErrorConstants.NO_RECORDS_FOUND, ErrorConstants.NO_RECORDS_FOUND));
+      applicationResponse = fetchEchequeList(fileApprovalRequestModel, fileUploadStatusModel, applicationResponse, mapper, fileApprovalStatus, statusMap, userRole);
+    } else {
+      fileUploadStatusModel = Optional.ofNullable(fileApprovalEchequeListDaoImpl.getCorporateFileUploadViewStatusDetails(fileApprovalRequestModel.getCorporateAlias(), fileReferenceNo)).orElseThrow(() -> new BusinessException(ErrorConstants.NO_RECORDS_FOUND, ErrorConstants.NO_RECORDS_FOUND));
+      fileApprovalStatus = Optional.ofNullable(fileApprovalEchequeListDaoImpl.getCorporateFileApprovalStatus(fileApprovalRequestModel.getCorporateAlias(), fileReferenceNo,userRole)).orElseThrow(() -> new BusinessException(ErrorConstants.NO_RECORDS_FOUND, ErrorConstants.NO_RECORDS_FOUND));
+      corporateStatusMap = getCorporateStatusCountList(fileApprovalRequestModel, fileReferenceNo,userRole);
+      applicationResponse = fetchEchequeList(fileApprovalRequestModel, fileUploadStatusModel, applicationResponse, mapper, fileApprovalStatus, corporateStatusMap,userRole);
+    }
+    logger.info("Inside the FileUploadStatusEchequeListService execute " + UtilsConstant.METHODEND);
+    return applicationResponse;
+  }
 
-    @Mock
-    private ImpsTransactionUtil impsTransactionUtil;
+  public Map<String, Integer> getCorporateStatusCountList(FileApprovalRequestModel fileApprovalRequestModel, String fileReferenceNo, String userRole) {
+    Map<String, Integer> corporateStatusMap = new HashMap<>();
+    String statusKey;
+    int count = 0;
+    List<Map<String, Object>> totalEchequeAndPendingCount = fileApprovalEchequeListDaoImpl.getTotalEchequeAndAllStatusCount(fileReferenceNo, fileApprovalRequestModel,userRole);
+    for (int i = 0; i < totalEchequeAndPendingCount.size(); i++) {
+      if (null != totalEchequeAndPendingCount.get(i).get("STATUS")) {
+        statusKey = totalEchequeAndPendingCount.get(i).get("STATUS").toString();
+        if (null != totalEchequeAndPendingCount.get(i).get("COUNT")) {
+          Object obj = totalEchequeAndPendingCount.get(i).get("COUNT");
+          if (obj instanceof BigDecimal bigDecimal) {
+            count = bigDecimal.intValue();
+          }
+        }
+        switch (statusKey) {
+          case "All echeques count" -> corporateStatusMap.put(UtilsConstant.ALL_ECHEQUE_COUNT, count);
+          case "Approved" -> corporateStatusMap.put(UtilsConstant.APPROVED_COUNT, count);
+          case "Rejected" -> {
+            if (null != totalEchequeAndPendingCount.get(i).get("EXPIREDREASON")) {
+              corporateStatusMap.put(UtilsConstant.EXPIRED_COUNT, count);
+            } else {
+              corporateStatusMap.put(UtilsConstant.REJECTED_COUNT, count);
+            }
+          }
+          case "Validation Failure" -> corporateStatusMap.put(UtilsConstant.VALIDATION_FAILURE_COUNT, count);
+          case "Pending" -> corporateStatusMap.put(UtilsConstant.PENDING_COUNT, count);
+          default -> logger.info("Status key is not valid for this case: {} ", statusKey);
+        }
+      }
+    }
+    return corporateStatusMap;
+  }
 
-    @Mock
-    private RequestMapperFactory requestMapperFactory;
+  public SBIApplicationResponse fetchEchequeList(FileApprovalRequestModel fileApprovalRequestModel, FileUploadStatusModel fileUploadStatusModel, SBIApplicationResponse applicationResponse, ObjectMapper mapper, String fileApprovalStatus, Map<String, Integer> statusMap, String userRole) throws JsonProcessingException {
+    FileUploadStatusErrorModel fileUploadStatusErrorModel;
+    FileUploadStatusRequestTypeModel fileUploadStatusRequestTypeModel = null;
+    List<FileUploadStatusRequestTypeEchequeListModel> echequeDetailsList = new ArrayList<>();
+    PrepaidCardRequestTypeModel prepaidCardRequestTypeModel;
+    DemandDraftRequestTypeModel demandDraftRequestTypeModel = null;
+    switch (fileUploadStatusModel.fileUploadStatus()) {
+      case UtilsConstant.ERROR -> {
+        String validationFailureMessage = fileApprovalEchequeListDaoImpl.getValidationFailureMessage(fileApprovalRequestModel.getFileRefNo());
+        fileUploadStatusErrorModel = new FileUploadStatusErrorModel(fileUploadStatusModel.fileRefNo(), fileUploadStatusModel.fileName(), fileUploadStatusModel.uploader(), "NA", fileUploadStatusModel.fileUploadDate(), fileUploadStatusModel.fileUploadStatus(), validationFailureMessage, "NA");
+        applicationResponse.setData(mapper.writeValueAsString(fileUploadStatusErrorModel));
+        applicationResponse.setStatus(UtilsConstant.SUCCESS);
+        applicationResponse.setStatusCode(UtilsConstant.SUCCESSCODE);
+      }
+      case UtilsConstant.PROCESSED -> {
+        if (fileApprovalRequestModel.getCorporateAlias().equalsIgnoreCase("SARAL")) {
+          int totalCount = fileApprovalEchequeListDaoImpl.getTotalNumberOfRecords(fileApprovalRequestModel);
+          List<Object> echequeCountList = fileApprovalEchequeListDaoImpl.getTotalEchequeCount(fileApprovalRequestModel, 0, 1000000000);
+          List<FileUploadStatusRequestTypeEchequeListModel> echequeList = Optional.ofNullable(fileApprovalEchequeListDaoImpl.getFileUploadEchequeList(fileApprovalRequestModel)).filter(echeqList -> !echeqList.isEmpty()).orElseThrow(() -> new BusinessException(ErrorConstants.NO_RECORDS_FOUND, ErrorConstants.NO_RECORDS_FOUND));
+          fileUploadStatusRequestTypeModel = new FileUploadStatusRequestTypeModel(fileUploadStatusModel.fileRefNo(), fileUploadStatusModel.fileName(), fileUploadStatusModel.fileUploadDate(), echequeCountList.size(), fileUploadStatusModel.uploader(), fileUploadStatusModel.fileUploadStatus(), fileApprovalStatus, null, null, statusMap.getOrDefault(UtilsConstant.VALIDATION_FAILURE_COUNT, 0), statusMap.getOrDefault(UtilsConstant.APPROVED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.REJECTED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.PENDING_COUNT, 0), statusMap.getOrDefault(UtilsConstant.EXPIRED_COUNT, 0), echequeList, totalCount);
+          applicationResponse.setData(mapper.writeValueAsString(fileUploadStatusRequestTypeModel));
+          applicationResponse.setStatus(UtilsConstant.SUCCESS);
+          applicationResponse.setStatusCode(UtilsConstant.SUCCESSCODE);
+        } else {
+          String substringEchequeNo = fileApprovalEchequeListDaoImpl.getSubstringEchequeNo(fileApprovalRequestModel.getFileRefNo());
+          if (substringEchequeNo.equalsIgnoreCase("CC")) {
+            List<PrepaidCardEchequeListModel> echequeList = fileApprovalEchequeListDaoImpl.getPrepaidCardStatusEchequeList(
+                    fileApprovalRequestModel, statusMap,userRole);
+            if (echequeList.isEmpty()) {
+              logger.info("Inside the FileUploadStatusEchequeListServiceImpl fetchEchequeList is empty " + UtilsConstant.METHODBEGIN);
+              prepaidCardRequestTypeModel = new PrepaidCardRequestTypeModel(fileUploadStatusModel.fileRefNo(),
+                      fileUploadStatusModel.fileName(), fileUploadStatusModel.fileUploadDate(), statusMap.getOrDefault(UtilsConstant.ALL_ECHEQUE_COUNT, 0),
+                      fileUploadStatusModel.uploader(), fileUploadStatusModel.fileUploadStatus(), fileApprovalStatus,
+                      fileUploadStatusModel.transactionType(), null, statusMap.getOrDefault(UtilsConstant.VALIDATION_FAILURE_COUNT, 0),
+                      statusMap.getOrDefault(UtilsConstant.APPROVED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.REJECTED_COUNT, 0),
+                      statusMap.getOrDefault(UtilsConstant.PENDING_COUNT, 0), statusMap.getOrDefault(UtilsConstant.EXPIRED_COUNT, 0),
+                      echequeList, echequeList.size());
+              applicationResponse.setData(mapper.writeValueAsString(prepaidCardRequestTypeModel));
+              applicationResponse.setStatus(UtilsConstant.SUCCESS);
+              applicationResponse.setStatusCode(UtilsConstant.SUCCESSCODE);
+            } else {
+              prepaidCardRequestTypeModel = new PrepaidCardRequestTypeModel(fileUploadStatusModel.fileRefNo(),
+                      fileUploadStatusModel.fileName(), fileUploadStatusModel.fileUploadDate(), statusMap.getOrDefault(UtilsConstant.ALL_ECHEQUE_COUNT, 0),
+                      fileUploadStatusModel.uploader(), fileUploadStatusModel.fileUploadStatus(), fileApprovalStatus,
+                      fileUploadStatusModel.transactionType(), null, statusMap.getOrDefault(UtilsConstant.VALIDATION_FAILURE_COUNT, 0),
+                      statusMap.getOrDefault(UtilsConstant.APPROVED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.REJECTED_COUNT, 0),
+                      statusMap.getOrDefault(UtilsConstant.PENDING_COUNT, 0), statusMap.getOrDefault(UtilsConstant.EXPIRED_COUNT, 0),
+                      echequeList, echequeList.size());
+              applicationResponse.setData(mapper.writeValueAsString(prepaidCardRequestTypeModel));
+              applicationResponse.setStatus(UtilsConstant.SUCCESS);
+              applicationResponse.setStatusCode(UtilsConstant.SUCCESSCODE);
+            }
+          } else if (substringEchequeNo.equalsIgnoreCase("CD")) {
+            List<DemandDraftEchequeListModel> echequeList = fileApprovalEchequeListDaoImpl.getDemandDraftStatusEchequeList(
+                    fileApprovalRequestModel, statusMap,userRole);
+            if (echequeList.isEmpty()) {
+              logger.info("Inside the FileUploadStatusEchequeListServiceImpl fetchEchequeList is empty " + UtilsConstant.METHODBEGIN);
+              demandDraftRequestTypeModel = new DemandDraftRequestTypeModel(fileUploadStatusModel.fileRefNo(),
+                      fileUploadStatusModel.fileName(), fileUploadStatusModel.fileUploadDate(), statusMap.getOrDefault(UtilsConstant.ALL_ECHEQUE_COUNT, 0),
+                      fileUploadStatusModel.uploader(), fileUploadStatusModel.fileUploadStatus(), fileApprovalStatus,
+                      fileUploadStatusModel.transactionType(), null, statusMap.getOrDefault(UtilsConstant.VALIDATION_FAILURE_COUNT, 0),
+                      statusMap.getOrDefault(UtilsConstant.APPROVED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.REJECTED_COUNT, 0),
+                      statusMap.getOrDefault(UtilsConstant.PENDING_COUNT, 0), statusMap.getOrDefault(UtilsConstant.EXPIRED_COUNT, 0),
+                      echequeList, echequeList.size());
+              applicationResponse.setData(mapper.writeValueAsString(demandDraftRequestTypeModel));
+              applicationResponse.setStatus(UtilsConstant.SUCCESS);
+              applicationResponse.setStatusCode(UtilsConstant.SUCCESSCODE);
+            } else {
+              demandDraftRequestTypeModel = new DemandDraftRequestTypeModel(fileUploadStatusModel.fileRefNo(),
+                      fileUploadStatusModel.fileName(), fileUploadStatusModel.fileUploadDate(), statusMap.getOrDefault(UtilsConstant.ALL_ECHEQUE_COUNT, 0),
+                      fileUploadStatusModel.uploader(), fileUploadStatusModel.fileUploadStatus(), fileApprovalStatus,
+                      fileUploadStatusModel.transactionType(), null, statusMap.getOrDefault(UtilsConstant.VALIDATION_FAILURE_COUNT, 0),
+                      statusMap.getOrDefault(UtilsConstant.APPROVED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.REJECTED_COUNT, 0),
+                      statusMap.getOrDefault(UtilsConstant.PENDING_COUNT, 0), statusMap.getOrDefault(UtilsConstant.EXPIRED_COUNT, 0),
+                      echequeList, echequeList.size());
+              applicationResponse.setData(mapper.writeValueAsString(demandDraftRequestTypeModel));
+              applicationResponse.setStatus(UtilsConstant.SUCCESS);
+              applicationResponse.setStatusCode(UtilsConstant.SUCCESSCODE);
+            }
+          } else {
+            //List<FileUploadStatusRequestTypeEchequeListModel> echequeList = fileApprovalEchequeListDaoImpl.getCorporateViewStatusEchequeList(fileApprovalRequestModel, statusMap)).filter(echeqList -> !echeqList.isEmpty()).orElseThrow(() -> new BusinessException(ErrorConstants.NO_RECORDS_FOUND, ErrorConstants.NO_RECORDS_FOUND));
+            List<FileUploadStatusRequestTypeEchequeListModel> echequeList = fileApprovalEchequeListDaoImpl.getCorporateViewStatusEchequeList(fileApprovalRequestModel, statusMap,userRole);
+            if (echequeList.isEmpty()) {
+              logger.info("Inside the FileUploadStatusEchequeListServiceImpl fetchEchequeList is empty " + UtilsConstant.METHODBEGIN);
+              fileUploadStatusRequestTypeModel = new FileUploadStatusRequestTypeModel(fileUploadStatusModel.fileRefNo(), fileUploadStatusModel.fileName(), fileUploadStatusModel.fileUploadDate(), statusMap.getOrDefault(UtilsConstant.ALL_ECHEQUE_COUNT, 0), fileUploadStatusModel.uploader(), fileUploadStatusModel.fileUploadStatus(), fileApprovalStatus, fileUploadStatusModel.transactionType(), null, statusMap.getOrDefault(UtilsConstant.VALIDATION_FAILURE_COUNT, 0), statusMap.getOrDefault(UtilsConstant.APPROVED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.REJECTED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.PENDING_COUNT, 0), statusMap.getOrDefault(UtilsConstant.EXPIRED_COUNT, 0), echequeList, echequeList.size());
+              applicationResponse.setData(mapper.writeValueAsString(fileUploadStatusRequestTypeModel));
+              applicationResponse.setStatus(UtilsConstant.SUCCESS);
+              applicationResponse.setStatusCode(UtilsConstant.SUCCESSCODE);
+              logger.info("Inside the FileUploadStatusEchequeListServiceImpl fetchEchequeList is empty " + UtilsConstant.METHODEND);
+              return applicationResponse;
+            } else {
+              List<String> echequeNoList = echequeList.stream().map(FileUploadStatusRequestTypeEchequeListModel::echequeNo).toList();
+              List<Map<String, Object>> creditAccountNoList = fileApprovalEchequeListDaoImpl.getCreditAccountNo(echequeNoList, fileApprovalRequestModel);
+              List<Map<String, Object>> impsCreditAccountNoList = fileApprovalEchequeListDaoImpl.getImpsCreditAccountNo(echequeNoList, fileApprovalRequestModel);
+              if (!creditAccountNoList.isEmpty()) {
+                echequeDetailsList = getCreditAccountNumberDetailslist(echequeList, creditAccountNoList);
+              } else if (!impsCreditAccountNoList.isEmpty()) {
+                echequeDetailsList = getIMPSCreditAccountNumberDetailslist(echequeList, impsCreditAccountNoList);
+              } else {
+                echequeDetailsList = echequeList;
+              }
+              fileUploadStatusRequestTypeModel = new FileUploadStatusRequestTypeModel(fileUploadStatusModel.fileRefNo(), fileUploadStatusModel.fileName(), fileUploadStatusModel.fileUploadDate(), statusMap.getOrDefault(UtilsConstant.ALL_ECHEQUE_COUNT, 0), fileUploadStatusModel.uploader(), fileUploadStatusModel.fileUploadStatus(), fileApprovalStatus, fileUploadStatusModel.transactionType(), null, statusMap.getOrDefault(UtilsConstant.VALIDATION_FAILURE_COUNT, 0), statusMap.getOrDefault(UtilsConstant.APPROVED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.REJECTED_COUNT, 0), statusMap.getOrDefault(UtilsConstant.PENDING_COUNT, 0), statusMap.getOrDefault(UtilsConstant.EXPIRED_COUNT, 0), echequeDetailsList, echequeDetailsList.size());
+              applicationResponse.setData(mapper.writeValueAsString(fileUploadStatusRequestTypeModel));
+              applicationResponse.setStatus(UtilsConstant.SUCCESS);
+              applicationResponse.setStatusCode(UtilsConstant.SUCCESSCODE);
+            }
+          }
+        }
+      }
+      default -> {
+        logger.info("fetchEchequeList default status is {} ", fileUploadStatusModel.fileUploadStatus());
+        throw new BusinessException(ErrorConstants.FATAL_EXCEPTION_ERRORCODE, ErrorConstants.FATAL_EXCEPTION_ERRORCODE);
+      }
+    }
+    return applicationResponse;
+  }
 
-    @Mock
-    private CorpTransactionUtil corpTransactionUtil;
 
-    @InjectMocks
-    private AuthorizationEchequeService authorizationEchequeService;
+  public List<FileUploadStatusRequestTypeEchequeListModel> getCreditAccountNumberDetailslist(List<FileUploadStatusRequestTypeEchequeListModel> echequeList, List<Map<String, Object>> creditAccountNoList) {
+    FileUploadStatusRequestTypeEchequeListModel fileUploadStatusRequestTypeEchequeListModel = null;
+    List<FileUploadStatusRequestTypeEchequeListModel> echequeFinalList = new ArrayList<>();
+    for (FileUploadStatusRequestTypeEchequeListModel eachEcheque : echequeList) {
+      for (Map<String, Object> eachCreditAccount : creditAccountNoList) {
+        String debitReferenceNo = String.valueOf(eachCreditAccount.get("debit_reference_no"));
+        if ("Multiple Credits".equalsIgnoreCase(String.valueOf(eachEcheque.beneficiaryName()))) {
+          fileUploadStatusRequestTypeEchequeListModel = new FileUploadStatusRequestTypeEchequeListModel(eachEcheque.echequeNo(), eachEcheque.debitAccountNo(), eachEcheque.debitAmount(), eachEcheque.beneficiaryName(), "Multiple Credits", eachEcheque.echequeCreationTime(), eachEcheque.referenceNo(), eachEcheque.Status(), eachEcheque.approverName());
+         // echequeFinalList.add(fileUploadStatusRequestTypeEchequeListModel);
+        } else if (eachEcheque.echequeNo().equalsIgnoreCase(debitReferenceNo)) {
+          fileUploadStatusRequestTypeEchequeListModel = new FileUploadStatusRequestTypeEchequeListModel(eachEcheque.echequeNo(), eachEcheque.debitAccountNo(), eachEcheque.debitAmount(), eachEcheque.beneficiaryName(), String.valueOf(eachCreditAccount.get("account_no")), eachEcheque.echequeCreationTime(), eachEcheque.referenceNo(), eachEcheque.Status(), eachEcheque.approverName());
+          //echequeFinalList.add(fileUploadStatusRequestTypeEchequeListModel);
+        } else if (eachEcheque.Status().equalsIgnoreCase(UtilsConstant.VALIDATION_FAILURE)) {
+          //fileUploadStatusRequestTypeEchequeListModel = new FileUploadStatusRequestTypeEchequeListModel(eachEcheque.echequeNo(), eachEcheque.debitAccountNo(), eachEcheque.debitAmount(), eachEcheque.beneficiaryName(), null, eachEcheque.echequeCreationTime(), eachEcheque.referenceNo(), eachEcheque.Status(), eachEcheque.approverName());
+          fileUploadStatusRequestTypeEchequeListModel = new FileUploadStatusRequestTypeEchequeListModel(eachEcheque.echequeNo(), eachEcheque.debitAccountNo(), eachEcheque.debitAmount(), eachEcheque.beneficiaryName(), String.valueOf(eachCreditAccount.get("account_no")), eachEcheque.echequeCreationTime(), eachEcheque.referenceNo(), eachEcheque.Status(), eachEcheque.approverName());
+          //echequeFinalList.add(fileUploadStatusRequestTypeEchequeListModel);
+        }
+      }
+      echequeFinalList.add(fileUploadStatusRequestTypeEchequeListModel);
+    }
+    return echequeFinalList;
+  }
 
-    private CorporateTransactionLeg debitLeg;
-    private CorpTransaction corpTransaction;
-    private LocalDateTime currentTime;
-
-    @BeforeEach
-    void setUp() {
-        currentTime = LocalDateTime.now();
-        
-        debitLeg = new CorporateTransactionLeg();
-        debitLeg.setEchequeNo("CS123456");
-        debitLeg.setAuthFlag("YES");
-        debitLeg.setCurrentAuthLevel("1");
-        debitLeg.setScheduledDate(currentTime.plusDays(1));
-        debitLeg.setBranchCode("012345");
-        debitLeg.setAccountNo("123456789");
-        debitLeg.setAmount("1000.00");
-        debitLeg.setMerchantCode("IMPS");
-        
-        corpTransaction = new CorpTransaction();
-        corpTransaction.setDebit(debitLeg);
+  public List<FileUploadStatusRequestTypeEchequeListModel> getIMPSCreditAccountNumberDetailslist(List<FileUploadStatusRequestTypeEchequeListModel> echequeList, List<Map<String, Object>> impsCreditAccountNoList) {
+    FileUploadStatusRequestTypeEchequeListModel fileUploadStatusRequestTypeEchequeListModel = null;
+    List<FileUploadStatusRequestTypeEchequeListModel> echequeFinalList = new ArrayList<>();
+    for (FileUploadStatusRequestTypeEchequeListModel eachEcheque : echequeList) {
+      for (Map<String, Object> eachCreditAccount : impsCreditAccountNoList) {
+        if(eachEcheque.echequeNo().equalsIgnoreCase(String.valueOf(eachCreditAccount.get("debit_reference_no")))){
+          if ("Multiple Credits".equalsIgnoreCase(String.valueOf(eachEcheque.beneficiaryName()))) {
+            fileUploadStatusRequestTypeEchequeListModel = new FileUploadStatusRequestTypeEchequeListModel(eachEcheque.echequeNo(), eachEcheque.debitAccountNo(), eachEcheque.debitAmount(), eachEcheque.beneficiaryName(), "Multiple Credits", eachEcheque.echequeCreationTime(), eachEcheque.referenceNo(), eachEcheque.Status(), eachEcheque.approverName());
+          } else if (eachCreditAccount.get("ACCOUNT_NO") != null) {
+            fileUploadStatusRequestTypeEchequeListModel = new FileUploadStatusRequestTypeEchequeListModel(eachEcheque.echequeNo(), eachEcheque.debitAccountNo(), eachEcheque.debitAmount(), eachEcheque.beneficiaryName(), String.valueOf(eachCreditAccount.get("ACCOUNT_NO")), eachEcheque.echequeCreationTime(), eachEcheque.referenceNo(), eachEcheque.Status(), eachEcheque.approverName());
+          } else {
+            fileUploadStatusRequestTypeEchequeListModel = new FileUploadStatusRequestTypeEchequeListModel(eachEcheque.echequeNo(), eachEcheque.debitAccountNo(), eachEcheque.debitAmount(), eachEcheque.beneficiaryName(), String.valueOf(eachCreditAccount.get("MMID")), eachEcheque.echequeCreationTime(), eachEcheque.referenceNo(), eachEcheque.Status(), eachEcheque.approverName());
+          }
+        }
+      }
+      echequeFinalList.add(fileUploadStatusRequestTypeEchequeListModel);
     }
 
-    @Test
-    void testAuthorizeEcheques_NullInput() {
-        // When
-        List<CorporateTransactionLeg> result = authorizationEchequeService.authorizeEcheques(null, "user1", "corp123", "gstn123");
-        
-        // Then
-        assertNull(result);
+    return echequeFinalList;
+  }
+
+  /**
+   * Get the count of echeque status
+   *
+   * @param fileUploadStatusModel - It contains file upload details like file name, file upload date etc.,
+   * @param userName              - Name of the saral user
+   * @return status count
+   */
+
+  public Map<String, Integer> getStatusCountList(FileUploadStatusModel fileUploadStatusModel, String userName) {
+    logger.info("Inside the getStatusCountList execute " + UtilsConstant.METHODBEGIN);
+    List<FileUploadStatusRequestTypeModel> fileStatusCountList;
+    Map<String, Integer> statusMap;
+
+    fileStatusCountList = fileApprovalEchequeListDaoImpl.getStatusCountList(fileUploadStatusModel.fileRefNo(), userName);
+    statusMap = calculateStatusCount(fileStatusCountList);
+
+
+    logger.info("Inside the getStatusCountList execute " + UtilsConstant.METHODEND);
+    return statusMap;
+  }
+
+  /**
+   * Calculate the count of echeque status
+   *
+   * @param fileStatusCountList - Count list of each status Ex: Approved :2,Pending:3
+   * @return status count of each status
+   */
+  private static Map<String, Integer> calculateStatusCount(List<FileUploadStatusRequestTypeModel> fileStatusCountList) {
+    Map<String, Integer> statusMap = new HashMap<>();
+    for (FileUploadStatusRequestTypeModel fileUploadStatusCount : fileStatusCountList) {
+      statusMap.put(UtilsConstant.VALIDATION_FAILURE_COUNT, fileUploadStatusCount.validationFailureCount());
+      statusMap.put(UtilsConstant.APPROVED_COUNT, fileUploadStatusCount.approvedCount());
+      statusMap.put(UtilsConstant.PENDING_COUNT, fileUploadStatusCount.pendingCount());
+      statusMap.put(UtilsConstant.REJECTED_COUNT, fileUploadStatusCount.rejectedCount());
     }
-
-    @Test
-    void testAuthorizeEcheques_ValidInput() {
-        // Given
-        List<CorporateTransactionLeg> transactionDetails = Arrays.asList(debitLeg);
-        when(cutoffTimeService.isScheduleTrue(anyString(), anyString())).thenReturn(true);
-        when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(true);
-        when(validationFilterDAOImpl.getUserProfileDetails(anyString(), anyString()))
-            .thenReturn(createUserProfileMap());
-        when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-        when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-        // When
-        List<CorporateTransactionLeg> result = authorizationEchequeService.authorizeEcheques(transactionDetails, "user1", "corp123", "gstn123");
-        
-        // Then
-        assertNotNull(result);
-        assertEquals(1, result.size());
-    }
-
-    @Test
-    void testAuthorizeEcheques_PastScheduledDate() {
-        // Given
-        debitLeg.setScheduledDate(currentTime.minusDays(1));
-        List<CorporateTransactionLeg> transactionDetails = Arrays.asList(debitLeg);
-        when(cutoffTimeService.isScheduleTrue(anyString(), anyString())).thenReturn(true);
-        when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(true);
-        when(validationFilterDAOImpl.getUserProfileDetails(anyString(), anyString()))
-            .thenReturn(createUserProfileMap());
-        when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-        when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-        // When
-        List<CorporateTransactionLeg> result = authorizationEchequeService.authorizeEcheques(transactionDetails, "user1", "corp123", "gstn123");
-        
-        // Then
-        assertNotNull(result);
-    }
-
-    @Test
-    void testAuthorizeEcheques_ABSMergerBranch() {
-        // Given
-        debitLeg.setBranchCode("112345"); // Starts with 1 which is in ABSMerger
-        List<CorporateTransactionLeg> transactionDetails = Arrays.asList(debitLeg);
-        when(cutoffTimeService.isScheduleTrue(anyString(), anyString())).thenReturn(true);
-        when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(true);
-        when(validationFilterDAOImpl.getUserProfileDetails(anyString(), anyString()))
-            .thenReturn(createUserProfileMap());
-        when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-        when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-        // When
-        List<CorporateTransactionLeg> result = authorizationEchequeService.authorizeEcheques(transactionDetails, "user1", "corp123", "gstn123");
-        
-        // Then
-        assertNotNull(result);
-    }
-}
-```
-
-2. Debit Leg Authorization Details Tests
-
-```java
-@Test
-void testDebitLegAuthorizationDetails_AuthFlagYes() {
-    // Given
-    String userName = "user1";
-    String corporateId = "corp123";
-    String gstnNo = "gstn123";
-    String debitBankCode = "0";
-    
-    when(cutoffTimeService.isScheduleTrue(anyString(), anyString())).thenReturn(true);
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(true);
-    when(validationFilterDAOImpl.getUserProfileDetails(anyString(), anyString()))
-        .thenReturn(createUserProfileMap());
-    when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-    when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.debitLegAuthorizationDetails(
-        debitLeg, currentTime.plusDays(1), currentTime, userName, debitBankCode, corporateId, gstnNo);
-
-    // Then
-    assertNotNull(result);
+    return statusMap;
+  }
 }
 
-@Test
-void testDebitLegAuthorizationDetails_AuthFlagNo() {
-    // Given
-    debitLeg.setAuthFlag("NO");
-    String userName = "user1";
-    String corporateId = "corp123";
-    String gstnNo = "gstn123";
-    String debitBankCode = "0";
 
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.debitLegAuthorizationDetails(
-        debitLeg, currentTime.plusDays(1), currentTime, userName, debitBankCode, corporateId, gstnNo);
 
-    // Then
-    assertNotNull(result);
-    assertEquals("Echeque cannot be authorized", result.getStatus());
-}
 
-@Test
-void testDebitLegAuthorizationDetails_DealerPaymentMode() {
-    // Given
-    debitLeg.setMerchantCode("DEALER");
-    debitLeg.setEchequeNo("CM123456");
-    String userName = "user1";
-    String corporateId = "corp123";
-    String gstnNo = "gstn123";
-    String debitBankCode = "0";
-    
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(true);
-    when(validationFilterDAOImpl.getUserProfileDetails(anyString(), anyString()))
-        .thenReturn(createUserProfileMap());
-    when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-    when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.debitLegAuthorizationDetails(
-        debitLeg, currentTime.plusDays(1), currentTime, userName, debitBankCode, corporateId, gstnNo);
-
-    // Then
-    assertNotNull(result);
-}
-
-@Test
-void testDebitLegAuthorizationDetails_IMPSPaymentMode() {
-    // Given
-    debitLeg.setMerchantCode("IMPS");
-    String userName = "user1";
-    String corporateId = "corp123";
-    String gstnNo = "gstn123";
-    String debitBankCode = "0";
-    
-    when(cutoffTimeService.isScheduleTrue(anyString(), anyString())).thenReturn(true);
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(true);
-    when(validationFilterDAOImpl.getUserProfileDetails(anyString(), anyString()))
-        .thenReturn(createUserProfileMap());
-    when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-    when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.debitLegAuthorizationDetails(
-        debitLeg, currentTime.plusDays(1), currentTime, userName, debitBankCode, corporateId, gstnNo);
-
-    // Then
-    assertNotNull(result);
-}
-```
-
-3. Validation Methods Tests
-
-```java
-@Test
-void testValidatingOtherTransactionDetails_ValidSchedule() {
-    // Given
-    LocalDateTime payDate = currentTime.plusDays(1);
-    String paymentMode = "NEFT";
-    String debitBankCode = "0";
-    
-    when(cutoffTimeService.isScheduleTrue(anyString(), anyString())).thenReturn(true);
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(true);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.validatingOtherTransactionDetails(
-        debitLeg, payDate, paymentMode, debitBankCode);
-
-    // Then
-    assertNotNull(result);
-}
-
-@Test
-void testValidatingOtherTransactionDetails_InvalidSchedule() {
-    // Given
-    debitLeg.setCurrentAuthLevel("0");
-    LocalDateTime payDate = currentTime.plusDays(1);
-    String paymentMode = "NEFT";
-    String debitBankCode = "0";
-    LocalDateTime nextDate = currentTime.plusDays(2);
-    
-    when(cutoffTimeService.isScheduleTrue(anyString(), anyString())).thenReturn(true);
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(false);
-    when(cutoffTimeService.getNextWorkingDate(any(), anyString(), anyString())).thenReturn(nextDate);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.validatingOtherTransactionDetails(
-        debitLeg, payDate, paymentMode, debitBankCode);
-
-    // Then
-    assertNotNull(result);
-    assertEquals("50", result.getCurrentAuthLevel());
-}
-
-@Test
-void testValidatingImpsDetails_ValidTime() {
-    // Given
-    LocalDateTime payDate = currentTime.plusDays(1);
-    String paymentMode = "IMPS";
-    String debitBankCode = "0";
-    
-    when(cutoffTimeService.isScheduleTrue(anyString(), anyString())).thenReturn(true);
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(false);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.validatingImpsDetails(
-        debitLeg, payDate, paymentMode, debitBankCode);
-
-    // Then
-    assertNotNull(result);
-}
-
-@Test
-void testValidatingImpsDetails_InvalidTime() {
-    // Given
-    debitLeg.setCurrentAuthLevel("0");
-    LocalDateTime payDate = currentTime.plusDays(1);
-    String paymentMode = "IMPS";
-    String debitBankCode = "0";
-    
-    when(cutoffTimeService.isScheduleTrue(anyString(), anyString())).thenReturn(true);
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(true);
-
-    // When & Then
-    assertThrows(BusinessException.class, () -> 
-        authorizationEchequeService.validatingImpsDetails(debitLeg, payDate, paymentMode, debitBankCode));
-}
-
-@Test
-void testValidatingDealerDetails_ValidTime() {
-    // Given
-    debitLeg.setCurrentAuthLevel("0");
-    LocalDateTime payDate = currentTime.plusDays(1);
-    String paymentMode = "DEALER";
-    String debitBankCode = "0";
-    
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(true);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.validatingDealerDetails(
-        debitLeg, payDate, paymentMode, debitBankCode);
-
-    // Then
-    assertNotNull(result);
-    verify(dealerPaymentDAOImpl).findExceedingConsignOutstanding(anyString());
-    verify(dealerPaymentDAOImpl).findInterestRoutineExecution(anyString());
-}
-
-@Test
-void testValidatingDealerDetails_InvalidTime() {
-    // Given
-    debitLeg.setCurrentAuthLevel("0");
-    LocalDateTime payDate = currentTime.plusDays(1);
-    String paymentMode = "DEALER";
-    String debitBankCode = "0";
-    
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(false);
-
-    // When & Then
-    assertThrows(BusinessException.class, () -> 
-        authorizationEchequeService.validatingDealerDetails(debitLeg, payDate, paymentMode, debitBankCode));
-}
-```
-
-4. Current Auth Level and Post Transaction Tests
-
-```java
-@Test
-void testSetCurrentAuthLevelInTransaction_CSTransaction() {
-    // Given
-    String userName = "user1";
-    String corporateId = "corp123";
-    String gstnNo = "gstn123";
-    String debitBankCode = "0";
-    
-    debitLeg.setEchequeNo("CS123456");
-    debitLeg.setCurrentAuthLevel("0");
-    
-    Map<String, String> transactionLimitData = new HashMap<>();
-    transactionLimitData.put("CS_CUTOFF_START_TIME_0", "09:00");
-    
-    when(cutoffTimeService.isValidDateAndTime(any(), anyString(), anyString())).thenReturn(false);
-    when(cutoffTimeService.getNextWorkingDate(any(), anyString(), anyString()))
-        .thenReturn(currentTime.plusDays(1));
-    when(referenceDataCache.getTransactionLimit()).thenReturn(transactionLimitData);
-    when(validationFilterDAOImpl.getUserProfileDetails(anyString(), anyString()))
-        .thenReturn(createUserProfileMap());
-    when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-    when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.setCurrentAuthLevelInTransaction(
-        debitLeg, currentTime, currentTime.plusDays(1), debitBankCode, userName, corporateId, gstnNo);
-
-    // Then
-    assertNotNull(result);
-    assertEquals("50", result.getCurrentAuthLevel());
-}
-
-@Test
-void testSetCurrentAuthLevelInTransaction_COT_AADHAR_Transaction() {
-    // Given
-    String userName = "user1";
-    String corporateId = "corp123";
-    String gstnNo = "gstn123";
-    String debitBankCode = "0";
-    
-    debitLeg.setEchequeNo("CO123456");
-    debitLeg.setMerchantCode("AADHAR");
-    debitLeg.setCurrentAuthLevel("1");
-    
-    when(validationFilterDAOImpl.getUserProfileDetails(anyString(), anyString()))
-        .thenReturn(createUserProfileMap());
-    when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-    when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.setCurrentAuthLevelInTransaction(
-        debitLeg, currentTime, currentTime.plusDays(1), debitBankCode, userName, corporateId, gstnNo);
-
-    // Then
-    assertNotNull(result);
-    assertEquals("85", result.getCurrentAuthLevel());
-}
-
-@Test
-void testSetCurrentAuthLevelInTransaction_UserType8() {
-    // Given
-    String userName = "user1";
-    String corporateId = "corp123";
-    String gstnNo = "gstn123";
-    String debitBankCode = "0";
-    
-    Map<String, Object> userMap = new HashMap<>();
-    userMap.put("user_type", "8");
-    userMap.put("mobile_no", "9876543210");
-    
-    when(validationFilterDAOImpl.getUserProfileDetails(anyString(), anyString())).thenReturn(userMap);
-    when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-    when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.setCurrentAuthLevelInTransaction(
-        debitLeg, currentTime, currentTime.plusDays(1), debitBankCode, userName, corporateId, gstnNo);
-
-    // Then
-    assertNotNull(result);
-    assertEquals("99", result.getCurrentAuthLevel());
-}
-
-@Test
-void testPostTransaction_OnlineMode() {
-    // Given
-    String corporateId = "corp123";
-    String userName = "user1";
-    String mobileNo = "9876543210";
-    String gstnNo = "gstn123";
-    
-    debitLeg.setCurrentAuthLevel("0");
-    
-    CorporateProfile corporateProfile = new CorporateProfile("corp123", "Test Corp", "Address1", "Address2", 
-                                                          "City", "State", "123456", "contact@test.com");
-    
-    when(corporateService.getCorporateProfile(anyString())).thenReturn(corporateProfile);
-    when(requestMapperFactory.getRequestMapper(anyString())).thenReturn(mock(TransactionRequestMapper.class));
-    when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-    when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.postTransaction(
-        debitLeg, corporateId, userName, mobileNo, gstnNo);
-
-    // Then
-    assertNotNull(result);
-    verify(corporateService).getCorporateProfile(corporateId);
-}
-
-@Test
-void testPostTransaction_FileMode() {
-    // Given
-    String corporateId = "corp123";
-    String userName = "user1";
-    String mobileNo = "9876543210";
-    String gstnNo = "gstn123";
-    
-    debitLeg.setCurrentAuthLevel("1");
-    debitLeg.setEchequeNo("CQ123456");
-    
-    when(corpTransactionUtil.postTransaction(any(), anyString(), anyString())).thenReturn(corpTransaction);
-    when(manageTransactionDetails.setEchequePropeties(any())).thenReturn(debitLeg);
-    when(requestMapperFactory.getRequestMapper(anyString())).thenReturn(mock(TransactionRequestMapper.class));
-
-    // When
-    CorporateTransactionLeg result = authorizationEchequeService.postTransaction(
-        debitLeg, corporateId, userName, mobileNo, gstnNo);
-
-    // Then
-    assertNotNull(result);
-}
-```
-
-5. Utility Methods Tests
-
-```java
-@Test
-void testGetEchequeStatus_AuthorizedSuccessfully() {
-    // Given
-    debitLeg.setCurrentAuthLevel("0");
-    
-    // When
-    String result = authorizationEchequeService.getEchequeStatus(debitLeg);
-    
-    // Then
-    assertEquals("Echeque Authorized successfully.", result);
-}
-
-@Test
-void testGetEchequeStatus_AwaitingSecondLevel() {
-    // Given
-    debitLeg.setCurrentAuthLevel("2");
-    
-    // When
-    String result = authorizationEchequeService.getEchequeStatus(debitLeg);
-    
-    // Then
-    assertEquals("Echeque Authorized successfully. Awaiting for second level authorization.", result);
-}
-
-@Test
-void testGetTransactionName_CD() {
-    // Given
-    debitLeg.setEchequeNo("CD123456");
-    
-    // When
-    String result = authorizationEchequeService.getTransactionName(debitLeg);
-    
-    // Then
-    assertEquals("CORP_DD", result);
-}
-
-@Test
-void testGetTransactionName_CK() {
-    // Given
-    debitLeg.setEchequeNo("CK123456");
-    
-    // When
-    String result = authoriz
