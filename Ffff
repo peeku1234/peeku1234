@@ -1,0 +1,407 @@
+package com.sbi.yb.services.service.impl;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sbi.microservice.framework.exception.BusinessException;
+import com.sbi.microservice.framework.exception.ValidationException;
+import com.sbi.microservice.framework.model.SBIApplicationResponse;
+import com.sbi.yb.services.constants.ErrorConstants;
+import com.sbi.yb.services.constants.UtilsConstant;
+import com.sbi.yb.services.model.*;
+import com.sbi.yb.services.repository.FileApprovalEchequeListDAO;
+import com.sbi.yb.services.repository.ValidationFilterDAO;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.math.BigDecimal;
+import java.util.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+
+@ExtendWith(MockitoExtension.class)
+class FileUploadStatusEchequeListServiceImplTest {
+
+    @Mock
+    private FileApprovalEchequeListDAO fileApprovalEchequeListDaoImpl;
+
+    @Mock
+    private ValidationFilterDAO validationFilterDAOImpl;
+
+    @Mock
+    private ObjectMapper objectMapper;
+
+    @InjectMocks
+    private FileUploadStatusEchequeListServiceImpl service;
+
+    private FileApprovalRequestModel saralRequest;
+    private FileApprovalRequestModel corporateRequest;
+    private static final String FILE_REF_NO = "FILE123";
+    private static final String FILE_REFERENCE_NO = "REF123";
+    private static final String USER_NAME = "testUser";
+    private static final String CORPORATE_ALIAS = "CORP";
+    private static final String SARAL_ALIAS = "SARAL";
+    private static final String USER_ROLE = "ADMIN";
+
+    @BeforeEach
+    void setUp() {
+        saralRequest = new FileApprovalRequestModel(USER_NAME, SARAL_ALIAS, FILE_REF_NO);
+        corporateRequest = new FileApprovalRequestModel(USER_NAME, CORPORATE_ALIAS, FILE_REF_NO);
+    }
+
+    @Test
+    void testGetUploadFileDetailsEchequeList_EmptyFileRefNo() {
+        // Arrange
+        FileApprovalRequestModel request = new FileApprovalRequestModel(USER_NAME, CORPORATE_ALIAS, "");
+
+        // Act & Assert
+        ValidationException exception = assertThrows(ValidationException.class,
+                () -> service.getUploadFileDetailsEchequeList(request, USER_ROLE));
+        assertEquals(ErrorConstants.FILE_REFERENCE_NUMBER_IS_MANDATORY, exception.getMessage());
+    }
+
+    @Test
+    void testGetUploadFileDetailsEchequeList_NullFileRefNo() {
+        // Arrange
+        FileApprovalRequestModel request = new FileApprovalRequestModel(USER_NAME, CORPORATE_ALIAS, null);
+
+        // Act & Assert
+        ValidationException exception = assertThrows(ValidationException.class,
+                () -> service.getUploadFileDetailsEchequeList(request, USER_ROLE));
+        assertEquals(ErrorConstants.FILE_REFERENCE_NUMBER_IS_MANDATORY, exception.getMessage());
+    }
+
+    @Test
+    void testGetUploadFileDetailsEchequeList_InvalidFileReferenceNo() {
+        // Arrange
+        when(validationFilterDAOImpl.findFileReferenceNo(FILE_REF_NO)).thenReturn("");
+
+        // Act & Assert
+        ValidationException exception = assertThrows(ValidationException.class,
+                () -> service.getUploadFileDetailsEchequeList(corporateRequest, USER_ROLE));
+        assertEquals(ErrorConstants.INVALID_FILE_REFERENCE_NUMBER, exception.getMessage());
+    }
+
+    @Test
+    void testGetUploadFileDetailsEchequeList_SARAL_NoRecordsFound() throws JsonProcessingException {
+        // Arrange
+        when(validationFilterDAOImpl.findFileReferenceNo(FILE_REF_NO)).thenReturn(FILE_REFERENCE_NO);
+        when(fileApprovalEchequeListDaoImpl.getFileUploadStatusDetails(USER_NAME, SARAL_ALIAS, FILE_REFERENCE_NO))
+                .thenReturn(null);
+
+        // Act & Assert
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.getUploadFileDetailsEchequeList(saralRequest, USER_ROLE));
+        assertEquals(ErrorConstants.NO_RECORDS_FOUND, exception.getMessage());
+    }
+
+    @Test
+    void testGetUploadFileDetailsEchequeList_SARAL_Success_ErrorStatus() throws JsonProcessingException {
+        // Arrange
+        FileUploadStatusModel fileUploadStatusModel = mock(FileUploadStatusModel.class);
+        when(fileUploadStatusModel.fileUploadStatus()).thenReturn(UtilsConstant.ERROR);
+        when(fileUploadStatusModel.fileRefNo()).thenReturn(FILE_REF_NO);
+        when(fileUploadStatusModel.fileName()).thenReturn("test.txt");
+        when(fileUploadStatusModel.uploader()).thenReturn(USER_NAME);
+        when(fileUploadStatusModel.fileUploadDate()).thenReturn("2024-01-01");
+
+        SBIApplicationResponse expectedResponse = new SBIApplicationResponse();
+        expectedResponse.setStatus(UtilsConstant.SUCCESS);
+        expectedResponse.setStatusCode(UtilsConstant.SUCCESSCODE);
+
+        when(validationFilterDAOImpl.findFileReferenceNo(FILE_REF_NO)).thenReturn(FILE_REFERENCE_NO);
+        when(fileApprovalEchequeListDaoImpl.getFileUploadStatusDetails(USER_NAME, SARAL_ALIAS, FILE_REFERENCE_NO))
+                .thenReturn(fileUploadStatusModel);
+        when(fileApprovalEchequeListDaoImpl.getValidationFailureMessage(FILE_REF_NO))
+                .thenReturn("Validation failed");
+
+        // Act
+        SBIApplicationResponse response = service.getUploadFileDetailsEchequeList(saralRequest, USER_ROLE);
+
+        // Assert
+        assertNotNull(response);
+        verify(fileApprovalEchequeListDaoImpl).getValidationFailureMessage(FILE_REF_NO);
+    }
+
+    @Test
+    void testGetUploadFileDetailsEchequeList_SARAL_Success_ProcessedStatus() throws JsonProcessingException {
+        // Arrange
+        FileUploadStatusModel fileUploadStatusModel = mock(FileUploadStatusModel.class);
+        when(fileUploadStatusModel.fileUploadStatus()).thenReturn(UtilsConstant.PROCESSED);
+        when(fileUploadStatusModel.fileRefNo()).thenReturn(FILE_REF_NO);
+        when(fileUploadStatusModel.fileName()).thenReturn("test.txt");
+        when(fileUploadStatusModel.uploader()).thenReturn(USER_NAME);
+        when(fileUploadStatusModel.fileUploadDate()).thenReturn("2024-01-01");
+
+        Map<String, Integer> statusMap = new HashMap<>();
+        statusMap.put(UtilsConstant.VALIDATION_FAILURE_COUNT, 2);
+        statusMap.put(UtilsConstant.APPROVED_COUNT, 5);
+        statusMap.put(UtilsConstant.REJECTED_COUNT, 1);
+        statusMap.put(UtilsConstant.PENDING_COUNT, 3);
+        statusMap.put(UtilsConstant.EXPIRED_COUNT, 0);
+
+        when(validationFilterDAOImpl.findFileReferenceNo(FILE_REF_NO)).thenReturn(FILE_REFERENCE_NO);
+        when(fileApprovalEchequeListDaoImpl.getFileUploadStatusDetails(USER_NAME, SARAL_ALIAS, FILE_REFERENCE_NO))
+                .thenReturn(fileUploadStatusModel);
+        when(fileApprovalEchequeListDaoImpl.getFileApprovalStatus(USER_NAME, SARAL_ALIAS, FILE_REFERENCE_NO))
+                .thenReturn("APPROVED");
+        when(fileApprovalEchequeListDaoImpl.getTotalNumberOfRecords(saralRequest)).thenReturn(10);
+        when(fileApprovalEchequeListDaoImpl.getTotalEchequeCount(saralRequest, 0, 1000000000))
+                .thenReturn(Arrays.asList("E1", "E2", "E3"));
+        when(fileApprovalEchequeListDaoImpl.getFileUploadEchequeList(saralRequest))
+                .thenReturn(Arrays.asList(mock(FileUploadStatusRequestTypeEchequeListModel.class)));
+
+        // Act
+        SBIApplicationResponse response = service.getUploadFileDetailsEchequeList(saralRequest, USER_ROLE);
+
+        // Assert
+        assertNotNull(response);
+        verify(fileApprovalEchequeListDaoImpl).getFileUploadEchequeList(saralRequest);
+    }
+
+    @Test
+    void testGetUploadFileDetailsEchequeList_Corporate_Success_ProcessedStatus() throws JsonProcessingException {
+        // Arrange
+        FileUploadStatusModel fileUploadStatusModel = mock(FileUploadStatusModel.class);
+        when(fileUploadStatusModel.fileUploadStatus()).thenReturn(UtilsConstant.PROCESSED);
+        when(fileUploadStatusModel.fileRefNo()).thenReturn(FILE_REF_NO);
+        when(fileUploadStatusModel.fileName()).thenReturn("test.txt");
+        when(fileUploadStatusModel.uploader()).thenReturn(USER_NAME);
+        when(fileUploadStatusModel.fileUploadDate()).thenReturn("2024-01-01");
+        when(fileUploadStatusModel.transactionType()).thenReturn("NEFT");
+
+        Map<String, Integer> statusMap = new HashMap<>();
+        statusMap.put(UtilsConstant.ALL_ECHEQUE_COUNT, 10);
+        statusMap.put(UtilsConstant.VALIDATION_FAILURE_COUNT, 2);
+        statusMap.put(UtilsConstant.APPROVED_COUNT, 5);
+        statusMap.put(UtilsConstant.REJECTED_COUNT, 1);
+        statusMap.put(UtilsConstant.PENDING_COUNT, 3);
+        statusMap.put(UtilsConstant.EXPIRED_COUNT, 0);
+
+        when(validationFilterDAOImpl.findFileReferenceNo(FILE_REF_NO)).thenReturn(FILE_REFERENCE_NO);
+        when(fileApprovalEchequeListDaoImpl.getCorporateFileUploadViewStatusDetails(CORPORATE_ALIAS, FILE_REFERENCE_NO))
+                .thenReturn(fileUploadStatusModel);
+        when(fileApprovalEchequeListDaoImpl.getCorporateFileApprovalStatus(CORPORATE_ALIAS, FILE_REFERENCE_NO, USER_ROLE))
+                .thenReturn("APPROVED");
+        when(fileApprovalEchequeListDaoImpl.getSubstringEchequeNo(FILE_REF_NO)).thenReturn("NE");
+        when(fileApprovalEchequeListDaoImpl.getCorporateViewStatusEchequeList(corporateRequest, statusMap, USER_ROLE))
+                .thenReturn(Arrays.asList(mock(FileUploadStatusRequestTypeEchequeListModel.class)));
+        when(fileApprovalEchequeListDaoImpl.getCreditAccountNo(anyList(), eq(corporateRequest)))
+                .thenReturn(new ArrayList<>());
+        when(fileApprovalEchequeListDaoImpl.getImpsCreditAccountNo(anyList(), eq(corporateRequest)))
+                .thenReturn(new ArrayList<>());
+
+        // Act
+        SBIApplicationResponse response = service.getUploadFileDetailsEchequeList(corporateRequest, USER_ROLE);
+
+        // Assert
+        assertNotNull(response);
+        verify(fileApprovalEchequeListDaoImpl).getCorporateViewStatusEchequeList(corporateRequest, statusMap, USER_ROLE);
+    }
+
+    @Test
+    void testGetUploadFileDetailsEchequeList_Corporate_PrepaidCard() throws JsonProcessingException {
+        // Arrange
+        FileUploadStatusModel fileUploadStatusModel = mock(FileUploadStatusModel.class);
+        when(fileUploadStatusModel.fileUploadStatus()).thenReturn(UtilsConstant.PROCESSED);
+        when(fileUploadStatusModel.fileRefNo()).thenReturn(FILE_REF_NO);
+        when(fileUploadStatusModel.fileName()).thenReturn("test.txt");
+        when(fileUploadStatusModel.uploader()).thenReturn(USER_NAME);
+        when(fileUploadStatusModel.fileUploadDate()).thenReturn("2024-01-01");
+        when(fileUploadStatusModel.transactionType()).thenReturn("CC");
+
+        Map<String, Integer> statusMap = new HashMap<>();
+        statusMap.put(UtilsConstant.ALL_ECHEQUE_COUNT, 10);
+
+        when(validationFilterDAOImpl.findFileReferenceNo(FILE_REF_NO)).thenReturn(FILE_REFERENCE_NO);
+        when(fileApprovalEchequeListDaoImpl.getCorporateFileUploadViewStatusDetails(CORPORATE_ALIAS, FILE_REFERENCE_NO))
+                .thenReturn(fileUploadStatusModel);
+        when(fileApprovalEchequeListDaoImpl.getCorporateFileApprovalStatus(CORPORATE_ALIAS, FILE_REFERENCE_NO, USER_ROLE))
+                .thenReturn("APPROVED");
+        when(fileApprovalEchequeListDaoImpl.getSubstringEchequeNo(FILE_REF_NO)).thenReturn("CC");
+        when(fileApprovalEchequeListDaoImpl.getPrepaidCardStatusEchequeList(corporateRequest, statusMap, USER_ROLE))
+                .thenReturn(Arrays.asList(mock(PrepaidCardEchequeListModel.class)));
+
+        // Act
+        SBIApplicationResponse response = service.getUploadFileDetailsEchequeList(corporateRequest, USER_ROLE);
+
+        // Assert
+        assertNotNull(response);
+        verify(fileApprovalEchequeListDaoImpl).getPrepaidCardStatusEchequeList(corporateRequest, statusMap, USER_ROLE);
+    }
+
+    @Test
+    void testGetUploadFileDetailsEchequeList_Corporate_DemandDraft() throws JsonProcessingException {
+        // Arrange
+        FileUploadStatusModel fileUploadStatusModel = mock(FileUploadStatusModel.class);
+        when(fileUploadStatusModel.fileUploadStatus()).thenReturn(UtilsConstant.PROCESSED);
+        when(fileUploadStatusModel.fileRefNo()).thenReturn(FILE_REF_NO);
+        when(fileUploadStatusModel.fileName()).thenReturn("test.txt");
+        when(fileUploadStatusModel.uploader()).thenReturn(USER_NAME);
+        when(fileUploadStatusModel.fileUploadDate()).thenReturn("2024-01-01");
+        when(fileUploadStatusModel.transactionType()).thenReturn("CD");
+
+        Map<String, Integer> statusMap = new HashMap<>();
+        statusMap.put(UtilsConstant.ALL_ECHEQUE_COUNT, 10);
+
+        when(validationFilterDAOImpl.findFileReferenceNo(FILE_REF_NO)).thenReturn(FILE_REFERENCE_NO);
+        when(fileApprovalEchequeListDaoImpl.getCorporateFileUploadViewStatusDetails(CORPORATE_ALIAS, FILE_REFERENCE_NO))
+                .thenReturn(fileUploadStatusModel);
+        when(fileApprovalEchequeListDaoImpl.getCorporateFileApprovalStatus(CORPORATE_ALIAS, FILE_REFERENCE_NO, USER_ROLE))
+                .thenReturn("APPROVED");
+        when(fileApprovalEchequeListDaoImpl.getSubstringEchequeNo(FILE_REF_NO)).thenReturn("CD");
+        when(fileApprovalEchequeListDaoImpl.getDemandDraftStatusEchequeList(corporateRequest, statusMap, USER_ROLE))
+                .thenReturn(Arrays.asList(mock(DemandDraftEchequeListModel.class)));
+
+        // Act
+        SBIApplicationResponse response = service.getUploadFileDetailsEchequeList(corporateRequest, USER_ROLE);
+
+        // Assert
+        assertNotNull(response);
+        verify(fileApprovalEchequeListDaoImpl).getDemandDraftStatusEchequeList(corporateRequest, statusMap, USER_ROLE);
+    }
+
+    @Test
+    void testGetCorporateStatusCountList() {
+        // Arrange
+        List<Map<String, Object>> statusCountList = new ArrayList<>();
+        
+        Map<String, Object> allCount = new HashMap<>();
+        allCount.put("STATUS", "All echeques count");
+        allCount.put("COUNT", BigDecimal.valueOf(10));
+        statusCountList.add(allCount);
+        
+        Map<String, Object> approvedCount = new HashMap<>();
+        approvedCount.put("STATUS", "Approved");
+        approvedCount.put("COUNT", BigDecimal.valueOf(5));
+        statusCountList.add(approvedCount);
+        
+        Map<String, Object> rejectedCount = new HashMap<>();
+        rejectedCount.put("STATUS", "Rejected");
+        rejectedCount.put("COUNT", BigDecimal.valueOf(2));
+        statusCountList.add(rejectedCount);
+        
+        Map<String, Object> expiredCount = new HashMap<>();
+        expiredCount.put("STATUS", "Rejected");
+        expiredCount.put("COUNT", BigDecimal.valueOf(1));
+        expiredCount.put("EXPIREDREASON", "Expired");
+        statusCountList.add(expiredCount);
+        
+        Map<String, Object> validationFailureCount = new HashMap<>();
+        validationFailureCount.put("STATUS", "Validation Failure");
+        validationFailureCount.put("COUNT", BigDecimal.valueOf(2));
+        statusCountList.add(validationFailureCount);
+        
+        Map<String, Object> pendingCount = new HashMap<>();
+        pendingCount.put("STATUS", "Pending");
+        pendingCount.put("COUNT", BigDecimal.valueOf(3));
+        statusCountList.add(pendingCount);
+
+        when(fileApprovalEchequeListDaoImpl.getTotalEchequeAndAllStatusCount(FILE_REFERENCE_NO, corporateRequest, USER_ROLE))
+                .thenReturn(statusCountList);
+
+        // Act
+        Map<String, Integer> result = service.getCorporateStatusCountList(corporateRequest, FILE_REFERENCE_NO, USER_ROLE);
+
+        // Assert
+        assertEquals(10, result.get(UtilsConstant.ALL_ECHEQUE_COUNT));
+        assertEquals(5, result.get(UtilsConstant.APPROVED_COUNT));
+        assertEquals(2, result.get(UtilsConstant.REJECTED_COUNT));
+        assertEquals(1, result.get(UtilsConstant.EXPIRED_COUNT));
+        assertEquals(2, result.get(UtilsConstant.VALIDATION_FAILURE_COUNT));
+        assertEquals(3, result.get(UtilsConstant.PENDING_COUNT));
+    }
+
+    @Test
+    void testFetchEchequeList_InvalidStatus() {
+        // Arrange
+        FileUploadStatusModel fileUploadStatusModel = mock(FileUploadStatusModel.class);
+        when(fileUploadStatusModel.fileUploadStatus()).thenReturn("INVALID_STATUS");
+        
+        SBIApplicationResponse applicationResponse = new SBIApplicationResponse();
+        Map<String, Integer> statusMap = new HashMap<>();
+
+        // Act & Assert
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.fetchEchequeList(corporateRequest, fileUploadStatusModel, applicationResponse, 
+                        new ObjectMapper(), "APPROVED", statusMap, USER_ROLE));
+        assertEquals(ErrorConstants.FATAL_EXCEPTION_ERRORCODE, exception.getMessage());
+    }
+
+    @Test
+    void testGetCreditAccountNumberDetailslist() {
+        // Arrange
+        List<FileUploadStatusRequestTypeEchequeListModel> echequeList = new ArrayList<>();
+        FileUploadStatusRequestTypeEchequeListModel model1 = mock(FileUploadStatusRequestTypeEchequeListModel.class);
+        when(model1.echequeNo()).thenReturn("E1");
+        echequeList.add(model1);
+        
+        List<Map<String, Object>> creditAccountNoList = new ArrayList<>();
+        Map<String, Object> accountInfo = new HashMap<>();
+        accountInfo.put("ECHEQUE_NO", "E1");
+        accountInfo.put("CREDIT_ACCOUNT_NO", "ACC123");
+        creditAccountNoList.add(accountInfo);
+
+        // Act
+        List<FileUploadStatusRequestTypeEchequeListModel> result = service.getCreditAccountNumberDetailslist(echequeList, creditAccountNoList);
+
+        // Assert
+        assertNotNull(result);
+        assertFalse(result.isEmpty());
+    }
+
+    @Test
+    void testGetIMPSCreditAccountNumberDetailslist() {
+        // Arrange
+        List<FileUploadStatusRequestTypeEchequeListModel> echequeList = new ArrayList<>();
+        FileUploadStatusRequestTypeEchequeListModel model1 = mock(FileUploadStatusRequestTypeEchequeListModel.class);
+        when(model1.echequeNo()).thenReturn("E1");
+        echequeList.add(model1);
+        
+        List<Map<String, Object>> impsCreditAccountNoList = new ArrayList<>();
+        Map<String, Object> accountInfo = new HashMap<>();
+        accountInfo.put("ECHEQUE_NO", "E1");
+        accountInfo.put("CREDIT_ACCOUNT_NO", "ACC123");
+        impsCreditAccountNoList.add(accountInfo);
+
+        // Act
+        List<FileUploadStatusRequestTypeEchequeListModel> result = service.getIMPSCreditAccountNumberDetailslist(echequeList, impsCreditAccountNoList);
+
+        // Assert
+        assertNotNull(result);
+        assertFalse(result.isEmpty());
+    }
+
+    @Test
+    void testFetchEchequeList_SARAL_NoEchequeListFound() throws JsonProcessingException {
+        // Arrange
+        FileUploadStatusModel fileUploadStatusModel = mock(FileUploadStatusModel.class);
+        when(fileUploadStatusModel.fileUploadStatus()).thenReturn(UtilsConstant.PROCESSED);
+        when(fileUploadStatusModel.fileRefNo()).thenReturn(FILE_REF_NO);
+        when(fileUploadStatusModel.fileName()).thenReturn("test.txt");
+        when(fileUploadStatusModel.uploader()).thenReturn(USER_NAME);
+        when(fileUploadStatusModel.fileUploadDate()).thenReturn("2024-01-01");
+
+        SBIApplicationResponse applicationResponse = new SBIApplicationResponse();
+        Map<String, Integer> statusMap = new HashMap<>();
+
+        when(fileApprovalEchequeListDaoImpl.getTotalNumberOfRecords(saralRequest)).thenReturn(10);
+        when(fileApprovalEchequeListDaoImpl.getTotalEchequeCount(saralRequest, 0, 1000000000))
+                .thenReturn(Arrays.asList("E1", "E2", "E3"));
+        when(fileApprovalEchequeListDaoImpl.getFileUploadEchequeList(saralRequest))
+                .thenReturn(new ArrayList<>());
+
+        // Act & Assert
+        BusinessException exception = assertThrows(BusinessException.class,
+                () -> service.fetchEchequeList(saralRequest, fileUploadStatusModel, applicationResponse, 
+                        new ObjectMapper(), "APPROVED", statusMap, USER_ROLE));
+        assertEquals(ErrorConstants.NO_RECORDS_FOUND, exception.getMessage());
+    }
+}
